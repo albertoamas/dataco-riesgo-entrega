@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -6,7 +8,7 @@ from ..database import get_db
 from ..ml import entrenamiento as ml
 from ..ml.gestor import ModeloNoDisponible, gestor
 from ..models import Dataset, DatoEntrenamiento, Prediccion
-from ..schemas import Destino, ErrorRespuesta, HistorialPredicciones, Opciones, PrediccionEntrada, PrediccionSalida
+from ..schemas import Destino, ErrorRespuesta, HistorialPredicciones, Opciones, PrediccionEntrada, PrediccionSalida, ResultadoRealEntrada
 from .conversion import prediccion_a_salida
 
 router = APIRouter(prefix="/api", tags=["Predicciones"])
@@ -79,11 +81,33 @@ def obtener_prediccion(prediccion_id: int, db: Session = Depends(get_db)):
     return prediccion_a_salida(registro)
 
 
+@router.put(
+    "/predicciones/{prediccion_id}/resultado-real",
+    response_model=PrediccionSalida,
+    summary="Registrar el resultado real de una predicción",
+    responses={404: {"model": ErrorRespuesta}},
+)
+def registrar_resultado_real(prediccion_id: int, entrada: ResultadoRealEntrada, db: Session = Depends(get_db)):
+    """El usuario ingresa lo que realmente pasó con el pedido (1 = llegó tarde, 0 = a tiempo).
+
+    Cada predicción queda con dos columnas de resultado: la de la IA y la real. Las predicciones con
+    resultado real se usan para medir el acierto del modelo y se suman al próximo re-entrenamiento.
+    """
+    registro = db.get(Prediccion, prediccion_id)
+    if registro is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Predicción no encontrada")
+    registro.resultado_real = entrada.resultado_real
+    registro.fecha_resultado_real = None if entrada.resultado_real is None else datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(registro)
+    return prediccion_a_salida(registro)
+
+
 @router.get("/opciones", response_model=Opciones, summary="Valores válidos de las variables categóricas", responses={503: {"model": ErrorRespuesta}})
 def obtener_opciones():
     """Valores aceptados por el modelo activo para cada variable categórica (para construir el formulario)."""
     if gestor.version is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No hay un modelo activo")
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Todavía no hay un modelo entrenado. Cargue un archivo CSV desde Datos de entrenamiento.")
     return Opciones(version_modelo=gestor.version.version, opciones=gestor.opciones)
 
 

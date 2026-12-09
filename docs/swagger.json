@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "DataCo - Servicio de IA de riesgo de entrega tardía",
-    "description": "API REST que expone un modelo de clasificación (HistGradientBoosting) entrenado con el dataset **DataCo Smart Supply Chain** para predecir si un pedido tendrá entrega tardía.\n\nPermite: realizar predicciones, consultar el historial, consultar métricas, enviar archivos de entrenamiento y re-entrenar el modelo.",
-    "version": "1.0.0"
+    "description": "API REST que expone un modelo de clasificación (HistGradientBoosting) entrenado con el dataset **DataCo Smart Supply Chain** para predecir si un pedido tendrá entrega tardía.\n\nPermite: cargar registros desde archivos CSV (con revisión fila por fila de inválidos y duplicados), re-entrenar el modelo, realizar predicciones, registrar su resultado real, consultar el historial y las métricas. Todo se guarda en la base de datos, incluido el modelo entrenado.",
+    "version": "2.0.0"
   },
   "paths": {
     "/api/predicciones": {
@@ -185,6 +185,69 @@
         }
       }
     },
+    "/api/predicciones/{prediccion_id}/resultado-real": {
+      "put": {
+        "tags": [
+          "Predicciones"
+        ],
+        "summary": "Registrar el resultado real de una predicción",
+        "description": "El usuario ingresa lo que realmente pasó con el pedido (1 = llegó tarde, 0 = a tiempo).\n\nCada predicción queda con dos columnas de resultado: la de la IA y la real. Las predicciones con\nresultado real se usan para medir el acierto del modelo y se suman al próximo re-entrenamiento.",
+        "operationId": "registrar_resultado_real_api_predicciones__prediccion_id__resultado_real_put",
+        "parameters": [
+          {
+            "name": "prediccion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Prediccion Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultadoRealEntrada"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrediccionSalida"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/opciones": {
       "get": {
         "tags": [
@@ -249,7 +312,7 @@
           "Modelo"
         ],
         "summary": "Métricas de rendimiento del modelo activo",
-        "description": "Accuracy, precision, recall, F1, ROC-AUC y matriz de confusión del modelo activo, calculadas sobre el conjunto de prueba (20%).",
+        "description": "Métricas del modelo activo sobre el conjunto de prueba (20 %) y su desempeño real.\n\nEl desempeño real compara la predicción de la IA con el resultado real que ingresó el usuario.",
         "operationId": "obtener_metricas_api_metricas_get",
         "responses": {
           "200": {
@@ -307,7 +370,7 @@
           "Modelo"
         ],
         "summary": "Re-entrenar el modelo con los datos actualizados",
-        "description": "Entrena una nueva versión con todos los datos de entrenamiento activos en la base de datos.\n\nLa nueva versión solo reemplaza al modelo activo si cumple el criterio de calidad (CRISP-ML(Q)).",
+        "description": "Entrena una nueva versión con todos los registros de la base de datos.\n\nUsa los registros de los archivos cargados y las predicciones que ya tienen resultado real.\n\nLa nueva versión solo reemplaza al modelo activo si cumple el criterio de calidad (CRISP-ML(Q)).",
         "operationId": "reentrenar_api_modelos_reentrenar_post",
         "requestBody": {
           "content": {
@@ -427,7 +490,8 @@
         "tags": [
           "Datos de entrenamiento"
         ],
-        "summary": "Archivos de entrenamiento cargados",
+        "summary": "Historial de cargas de archivos",
+        "description": "Cada carga con sus contadores: filas enviadas, cargadas, duplicadas e inválidas.",
         "operationId": "listar_datasets_api_datasets_get",
         "responses": {
           "200": {
@@ -450,8 +514,8 @@
         "tags": [
           "Datos de entrenamiento"
         ],
-        "summary": "Enviar un archivo de entrenamiento (CSV)",
-        "description": "Acepta dos formatos:\n\n- **dataco**: el CSV original `DataCoSupplyChainDataset.csv` (se preparan las columnas automáticamente).\n- **preparado**: CSV con las columnas `payment_type, shipping_mode, market, order_region, order_country,\n  customer_segment, category_name, quantity, product_price, discount_rate, order_month,\n  order_day_of_week, order_hour, late_delivery_risk`.",
+        "summary": "Cargar registros desde un archivo CSV",
+        "description": "Revisa el archivo **fila por fila** y lo compara con la base de datos:\n\n- **Inválida** (dato vacío, no numérico, fecha no válida o fuera de rango): no se carga, se cuenta.\n- **Duplicada** (su `Order Item Id` ya está en la base o se repite en el archivo): no se carga, se cuenta.\n- **Nueva**: se registra en la base de datos.\n\nDevuelve los tres contadores y un mensaje para el usuario. La primera carga, con la base vacía,\nentrena el primer modelo.",
         "operationId": "cargar_dataset_api_datasets_post",
         "requestBody": {
           "content": {
@@ -547,7 +611,7 @@
             "type": "string",
             "contentMediaType": "application/octet-stream",
             "title": "Archivo",
-            "description": "CSV original de DataCo o CSV con las columnas preparadas"
+            "description": "CSV con el formato original de DataCo"
           },
           "modo": {
             "type": "string",
@@ -556,14 +620,14 @@
               "reemplazar"
             ],
             "title": "Modo",
-            "description": "agregar: suma los datos a los existentes; reemplazar: desactiva los datasets anteriores",
+            "description": "agregar: suma los registros nuevos a los existentes; reemplazar: desactiva los archivos anteriores",
             "default": "agregar"
           },
           "reentrenar": {
             "type": "boolean",
             "title": "Reentrenar",
-            "description": "Re-entrenar el modelo inmediatamente después de la carga",
-            "default": false
+            "description": "Entrenar una nueva versión del modelo después de la carga",
+            "default": true
           }
         },
         "type": "object",
@@ -576,14 +640,35 @@
         "properties": {
           "mensaje": {
             "type": "string",
-            "title": "Mensaje"
+            "title": "Mensaje",
+            "description": "Resumen de la carga para mostrar al usuario"
+          },
+          "filas_enviadas": {
+            "type": "integer",
+            "title": "Filas Enviadas"
+          },
+          "filas_cargadas": {
+            "type": "integer",
+            "title": "Filas Cargadas"
+          },
+          "filas_duplicadas": {
+            "type": "integer",
+            "title": "Filas Duplicadas"
+          },
+          "filas_invalidas": {
+            "type": "integer",
+            "title": "Filas Invalidas"
+          },
+          "motivos_invalidas": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Motivos Invalidas",
+            "description": "Cantidad de filas inválidas por motivo"
           },
           "dataset": {
             "$ref": "#/components/schemas/DatasetSalida"
-          },
-          "registros_descartados": {
-            "type": "integer",
-            "title": "Registros Descartados"
           },
           "total_registros_activos": {
             "type": "integer",
@@ -598,13 +683,27 @@
                 "type": "null"
               }
             ]
+          },
+          "error_reentrenamiento": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Reentrenamiento"
           }
         },
         "type": "object",
         "required": [
           "mensaje",
+          "filas_enviadas",
+          "filas_cargadas",
+          "filas_duplicadas",
+          "filas_invalidas",
           "dataset",
-          "registros_descartados",
           "total_registros_activos"
         ],
         "title": "CargaDatasetSalida"
@@ -642,16 +741,16 @@
             "type": "string",
             "title": "Nombre Archivo"
           },
-          "total_registros": {
+          "filas_cargadas": {
             "type": "integer",
-            "title": "Total Registros"
+            "title": "Filas Cargadas"
           }
         },
         "type": "object",
         "required": [
           "id",
           "nombre_archivo",
-          "total_registros"
+          "filas_cargadas"
         ],
         "title": "DatasetResumen"
       },
@@ -665,13 +764,21 @@
             "type": "string",
             "title": "Nombre Archivo"
           },
-          "formato": {
-            "type": "string",
-            "title": "Formato"
-          },
-          "total_registros": {
+          "filas_enviadas": {
             "type": "integer",
-            "title": "Total Registros"
+            "title": "Filas Enviadas"
+          },
+          "filas_cargadas": {
+            "type": "integer",
+            "title": "Filas Cargadas"
+          },
+          "filas_duplicadas": {
+            "type": "integer",
+            "title": "Filas Duplicadas"
+          },
+          "filas_invalidas": {
+            "type": "integer",
+            "title": "Filas Invalidas"
           },
           "activo": {
             "type": "boolean",
@@ -687,12 +794,45 @@
         "required": [
           "id",
           "nombre_archivo",
-          "formato",
-          "total_registros",
+          "filas_enviadas",
+          "filas_cargadas",
+          "filas_duplicadas",
+          "filas_invalidas",
           "activo",
           "fecha_carga"
         ],
         "title": "DatasetSalida"
+      },
+      "DesempenoReal": {
+        "properties": {
+          "con_resultado_real": {
+            "type": "integer",
+            "title": "Con Resultado Real"
+          },
+          "aciertos": {
+            "type": "integer",
+            "title": "Aciertos"
+          },
+          "exactitud": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exactitud"
+          }
+        },
+        "type": "object",
+        "required": [
+          "con_resultado_real",
+          "aciertos",
+          "exactitud"
+        ],
+        "title": "DesempenoReal",
+        "description": "Aciertos de la IA en las predicciones a las que el usuario ingresó el resultado real."
       },
       "Destino": {
         "properties": {
@@ -843,6 +983,12 @@
             "type": "integer",
             "title": "Registros Prueba"
           },
+          "registros_reales": {
+            "type": "integer",
+            "title": "Registros Reales",
+            "description": "Registros que vienen de predicciones con resultado real",
+            "default": 0
+          },
           "cumple_calidad": {
             "type": "boolean",
             "title": "Cumple Calidad"
@@ -850,10 +996,6 @@
           "activo": {
             "type": "boolean",
             "title": "Activo"
-          },
-          "origen": {
-            "type": "string",
-            "title": "Origen"
           },
           "fecha_entrenamiento": {
             "type": "string",
@@ -874,6 +1016,9 @@
           "total_predicciones": {
             "type": "integer",
             "title": "Total Predicciones"
+          },
+          "desempeno_real": {
+            "$ref": "#/components/schemas/DesempenoReal"
           }
         },
         "type": "object",
@@ -887,10 +1032,10 @@
           "registros_prueba",
           "cumple_calidad",
           "activo",
-          "origen",
           "fecha_entrenamiento",
           "criterio_calidad",
-          "total_predicciones"
+          "total_predicciones",
+          "desempeno_real"
         ],
         "title": "MetricasModeloSalida"
       },
@@ -1022,7 +1167,7 @@
           "prediccion": {
             "type": "integer",
             "title": "Prediccion",
-            "description": "1 = entrega tardia, 0 = a tiempo"
+            "description": "Resultado de la IA: 1 = entrega tardia, 0 = a tiempo"
           },
           "etiqueta": {
             "type": "string",
@@ -1032,6 +1177,30 @@
             "type": "number",
             "title": "Probabilidad Tardia"
           },
+          "resultado_real": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resultado Real",
+            "description": "Resultado real ingresado por el usuario (null mientras no se conoce)"
+          },
+          "acierto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acierto",
+            "description": "Si la predicción coincidió con el resultado real"
+          },
           "version_modelo": {
             "type": "integer",
             "title": "Version Modelo"
@@ -1040,6 +1209,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Fecha"
+          },
+          "fecha_resultado_real": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Resultado Real"
           },
           "datos_entrada": {
             "additionalProperties": true,
@@ -1064,7 +1245,7 @@
           "buscar_hiperparametros": {
             "type": "boolean",
             "title": "Buscar Hiperparametros",
-            "description": "Ejecuta GridSearchCV (tarda varios minutos). Si es false usa los mejores hiperparametros del notebook",
+            "description": "Ejecuta GridSearchCV (tarda varios minutos). Si es false usa los mejores hiperparametros encontrados en el notebook",
             "default": false
           },
           "activar_si_cumple": {
@@ -1115,6 +1296,31 @@
         ],
         "title": "ReentrenamientoSalida"
       },
+      "ResultadoRealEntrada": {
+        "properties": {
+          "resultado_real": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resultado Real",
+            "description": "1 = llegó tarde, 0 = llegó a tiempo, null = borrar el resultado"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resultado_real"
+        ],
+        "title": "ResultadoRealEntrada"
+      },
       "Salud": {
         "properties": {
           "estado": {
@@ -1140,6 +1346,12 @@
               }
             ],
             "title": "Version Modelo"
+          },
+          "registros": {
+            "type": "integer",
+            "title": "Registros",
+            "description": "Registros de entrenamiento activos en la base",
+            "default": 0
           }
         },
         "type": "object",
@@ -1227,6 +1439,12 @@
             "type": "integer",
             "title": "Registros Prueba"
           },
+          "registros_reales": {
+            "type": "integer",
+            "title": "Registros Reales",
+            "description": "Registros que vienen de predicciones con resultado real",
+            "default": 0
+          },
           "cumple_calidad": {
             "type": "boolean",
             "title": "Cumple Calidad"
@@ -1234,10 +1452,6 @@
           "activo": {
             "type": "boolean",
             "title": "Activo"
-          },
-          "origen": {
-            "type": "string",
-            "title": "Origen"
           },
           "fecha_entrenamiento": {
             "type": "string",
@@ -1264,7 +1478,6 @@
           "registros_prueba",
           "cumple_calidad",
           "activo",
-          "origen",
           "fecha_entrenamiento"
         ],
         "title": "VersionModeloSalida"

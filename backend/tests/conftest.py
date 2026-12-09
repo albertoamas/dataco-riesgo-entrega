@@ -1,20 +1,22 @@
-"""Los tests usan una base de datos separada (dataco_test) en el mismo contenedor de PostgreSQL
-y una copia temporal de la carpeta del modelo, para no modificar los datos reales."""
+"""Las pruebas usan una base de datos separada (dataco_test) en el mismo contenedor de PostgreSQL.
+
+La base de pruebas empieza vacía, igual que la real. La muestra de 6.000 registros es chica para
+alcanzar el criterio de calidad real, así que aquí los umbrales se bajan con variables de entorno.
+"""
+import io
 import os
-import shutil
-import subprocess
-import tempfile
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 RAIZ = Path(__file__).resolve().parents[2]
-CARPETA_MODELO = Path(tempfile.mkdtemp(prefix="dataco_modelo_"))
-for nombre in ("modelo.joblib", "metricas.json"):
-    shutil.copy(RAIZ / "backend" / "model" / nombre, CARPETA_MODELO / nombre)
+MUESTRA = Path(__file__).parent / "datos" / "muestra_dataco.csv"
 
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://dataco:dataco@localhost:5433/dataco_test")
-os.environ["MODEL_DIR"] = str(CARPETA_MODELO)
+os.environ["MIN_ACCURACY"] = "0.60"
+os.environ["MIN_F1"] = "0.60"
+os.environ["MIN_ROC_AUC"] = "0.70"
 
 
 def _crear_base_de_prueba():
@@ -45,7 +47,22 @@ def client():
 
     with TestClient(app) as c:
         yield c
-    shutil.rmtree(CARPETA_MODELO, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+def muestra() -> pd.DataFrame:
+    """6.000 registros reales en el formato original de DataCo."""
+    return pd.read_csv(MUESTRA)
+
+
+def a_csv(df: pd.DataFrame) -> bytes:
+    buffer = io.StringIO()
+    df.to_csv(buffer, index=False)
+    return buffer.getvalue().encode("utf-8")
+
+
+def subir(client, df: pd.DataFrame, nombre="datos.csv", **form):
+    return client.post("/api/datasets", files={"archivo": (nombre, a_csv(df), "text/csv")}, data=form)
 
 
 @pytest.fixture
@@ -63,9 +80,3 @@ def pedido():
         "discount_rate": 0.05,
         "order_date": "2026-11-23T14:30:00",
     }
-
-
-@pytest.fixture(scope="session")
-def csv_preparado():
-    """CSV preparado con 4.000 registros reales (incluido en el repositorio para que la CI no dependa del dataset completo)."""
-    return (Path(__file__).parent / "datos" / "muestra_preparada.csv").read_bytes()

@@ -4,6 +4,10 @@
 -- Se ejecuta automaticamente al crear el contenedor de Docker
 -- (docker-entrypoint-initdb.d) o manualmente con:
 --   psql -U dataco -d dataco -f database/schema.sql
+--
+-- La base empieza VACIA: los datos se cargan desde la aplicacion web
+-- (POST /api/datasets) y el primer modelo se entrena con esa carga.
+-- Todo se guarda aqui, incluido el modelo entrenado: no hay archivos.
 -- =============================================================
 
 DROP TABLE IF EXISTS predicciones;
@@ -12,20 +16,24 @@ DROP TABLE IF EXISTS versiones_modelo;
 DROP TABLE IF EXISTS datos_entrenamiento;
 DROP TABLE IF EXISTS datasets;
 
--- Archivos de entrenamiento enviados al servicio
+-- Cada carga de un archivo CSV y el resultado de su revision fila por fila
 CREATE TABLE datasets (
-    id              SERIAL PRIMARY KEY,
-    nombre_archivo  VARCHAR(255) NOT NULL,
-    formato         VARCHAR(20)  NOT NULL CHECK (formato IN ('dataco', 'preparado')),
-    total_registros INTEGER      NOT NULL CHECK (total_registros >= 0),
-    activo          BOOLEAN      NOT NULL DEFAULT TRUE,
-    fecha_carga     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id                SERIAL PRIMARY KEY,
+    nombre_archivo    VARCHAR(255) NOT NULL,
+    filas_enviadas    INTEGER      NOT NULL CHECK (filas_enviadas >= 0),
+    filas_cargadas    INTEGER      NOT NULL CHECK (filas_cargadas >= 0),
+    filas_duplicadas  INTEGER      NOT NULL CHECK (filas_duplicadas >= 0),
+    filas_invalidas   INTEGER      NOT NULL CHECK (filas_invalidas >= 0),
+    activo            BOOLEAN      NOT NULL DEFAULT TRUE,
+    fecha_carga       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CHECK (filas_cargadas + filas_duplicadas + filas_invalidas = filas_enviadas)
 );
 
--- Registros de entrenamiento ya preparados (solo variables sin fuga de informacion)
+-- Registros de entrenamiento (solo variables sin fuga de informacion)
 CREATE TABLE datos_entrenamiento (
     id                 BIGSERIAL PRIMARY KEY,
     dataset_id         INTEGER       NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+    order_item_id      BIGINT        NOT NULL,
     payment_type       VARCHAR(20)   NOT NULL,
     shipping_mode      VARCHAR(30)   NOT NULL,
     market             VARCHAR(30)   NOT NULL,
@@ -42,8 +50,10 @@ CREATE TABLE datos_entrenamiento (
     late_delivery_risk SMALLINT      NOT NULL CHECK (late_delivery_risk IN (0, 1))
 );
 CREATE INDEX idx_datos_entrenamiento_dataset ON datos_entrenamiento(dataset_id);
+-- Clave natural de cada fila (Order Item Id): se usa para detectar duplicados al cargar
+CREATE INDEX idx_datos_entrenamiento_order_item ON datos_entrenamiento(order_item_id);
 
--- Cada entrenamiento del modelo genera una version con sus metricas
+-- Cada entrenamiento del modelo: metricas y el modelo serializado (joblib) dentro de la base
 CREATE TABLE versiones_modelo (
     id                      SERIAL PRIMARY KEY,
     version                 INTEGER       NOT NULL UNIQUE,
@@ -57,10 +67,11 @@ CREATE TABLE versiones_modelo (
     matriz_confusion        JSONB         NOT NULL,
     registros_entrenamiento INTEGER       NOT NULL,
     registros_prueba        INTEGER       NOT NULL,
-    ruta_archivo            VARCHAR(255)  NOT NULL,
+    registros_reales        INTEGER       NOT NULL DEFAULT 0,
+    modelo                  BYTEA         NOT NULL,
+    opciones                JSONB         NOT NULL,
     cumple_calidad          BOOLEAN       NOT NULL,
     activo                  BOOLEAN       NOT NULL DEFAULT FALSE,
-    origen                  VARCHAR(20)   NOT NULL DEFAULT 'api' CHECK (origen IN ('notebook', 'api')),
     fecha_entrenamiento     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 -- Solo puede existir un modelo activo a la vez
@@ -74,13 +85,17 @@ CREATE TABLE versiones_datasets (
 );
 CREATE INDEX idx_versiones_datasets_dataset ON versiones_datasets(dataset_id);
 
--- Historial de predicciones: datos enviados y resultado
+-- Historial de predicciones: dos columnas de resultado
+--   prediccion:     lo que genera la IA
+--   resultado_real: lo que ingresa el usuario cuando conoce el resultado (NULL mientras tanto)
 CREATE TABLE predicciones (
-    id                 BIGSERIAL PRIMARY KEY,
-    version_modelo_id  INTEGER      NOT NULL REFERENCES versiones_modelo(id),
-    datos_entrada      JSONB        NOT NULL,
-    prediccion         SMALLINT     NOT NULL CHECK (prediccion IN (0, 1)),
-    probabilidad       NUMERIC(6,4) NOT NULL CHECK (probabilidad BETWEEN 0 AND 1),
-    fecha              TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id                    BIGSERIAL PRIMARY KEY,
+    version_modelo_id     INTEGER      NOT NULL REFERENCES versiones_modelo(id),
+    datos_entrada         JSONB        NOT NULL,
+    prediccion            SMALLINT     NOT NULL CHECK (prediccion IN (0, 1)),
+    probabilidad          NUMERIC(6,4) NOT NULL CHECK (probabilidad BETWEEN 0 AND 1),
+    resultado_real        SMALLINT     CHECK (resultado_real IN (0, 1)),
+    fecha                 TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    fecha_resultado_real  TIMESTAMPTZ
 );
 CREATE INDEX idx_predicciones_fecha ON predicciones(fecha DESC);

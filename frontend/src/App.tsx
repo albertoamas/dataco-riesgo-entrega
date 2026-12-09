@@ -64,7 +64,7 @@ export default function App() {
             <>
               <span>
                 <span className={`luz ${salud.base_datos ? 'ok' : 'mal'}`} />
-                Base de datos {salud.base_datos ? 'conectada' : 'sin conexión'}
+                Base de datos {salud.base_datos ? `conectada (${salud.registros.toLocaleString('es')} registros)` : 'sin conexión'}
               </span>
               <span>
                 <span className={`luz ${salud.modelo_cargado ? 'ok' : 'mal'}`} />

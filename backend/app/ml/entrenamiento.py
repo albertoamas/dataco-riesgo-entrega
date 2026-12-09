@@ -5,6 +5,7 @@ para que el servicio pueda re-entrenar el modelo con datos actualizados.
 """
 import io
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import pandas as pd
 from sklearn.compose import ColumnTransformer
@@ -35,14 +36,26 @@ RENOMBRAR_DATACO = {
     "Late_delivery_risk": OBJETIVO,
 }
 COLUMNA_FECHA_DATACO = "order date (DateOrders)"
+FORMATO_FECHA_DATACO = "%m/%d/%Y %H:%M"
+# Identificador único de cada fila: se usa para detectar registros duplicados al cargar un archivo
+COLUMNA_ID_DATACO = "Order Item Id"
+ID = "order_item_id"
 
-# Mejores hiperparametros encontrados con GridSearchCV en el notebook
-HIPERPARAMETROS_POR_DEFECTO = {"learning_rate": 0.2, "max_iter": 400, "max_depth": None, "l2_regularization": 1.0}
+
+HIPERPARAMETROS_POR_DEFECTO = {
+    "learning_rate": 0.1,
+    "max_iter": 800,
+    "max_leaf_nodes": 63,
+    "max_depth": None,
+    "l2_regularization": 1.0,
+    "early_stopping": False,
+}
 GRILLA = {
     "modelo__learning_rate": [0.05, 0.1, 0.2],
-    "modelo__max_iter": [200, 400],
-    "modelo__max_depth": [None, 10],
+    "modelo__max_iter": [400, 800],
+    "modelo__max_leaf_nodes": [31, 63],
     "modelo__l2_regularization": [0.0, 1.0],
+    "modelo__early_stopping": [False],
 }
 
 
@@ -73,56 +86,99 @@ def leer_csv(contenido: bytes) -> pd.DataFrame:
     raise ErrorDatos("No se pudo leer el archivo (codificacion no soportada)")
 
 
-def preparar_datos(df: pd.DataFrame) -> tuple[pd.DataFrame, str]:
-    """Convierte un CSV (formato DataCo original o ya preparado) en las columnas del modelo.
+@dataclass
+class RevisionFilas:
+    """Resultado de revisar un archivo fila por fila (antes de compararlo con la base de datos)."""
 
-    Devuelve el DataFrame limpio y el formato detectado ('dataco' o 'preparado').
+    validas: pd.DataFrame  # columnas: order_item_id + COLUMNAS + OBJETIVO
+    filas_enviadas: int
+    invalidas: int
+    motivos_invalidas: dict[str, int]
+
+
+def revisar_filas(df: pd.DataFrame) -> RevisionFilas:
+    """Revisa cada fila del CSV y separa las válidas de las inválidas, con el motivo de cada inválida.
+
+    Acepta el CSV original de DataCo (identificador: Order Item Id) o un CSV con las columnas internas
+    (identificador: order_item_id). Si faltan columnas obligatorias se rechaza el archivo completo.
+    Las columnas con fuga de información (Delivery Status, días reales de envío, fecha de envío) se ignoran.
     """
-    columnas_dataco = set(RENOMBRAR_DATACO) | {COLUMNA_FECHA_DATACO}
+    columnas_dataco = set(RENOMBRAR_DATACO) | {COLUMNA_FECHA_DATACO, COLUMNA_ID_DATACO}
     if columnas_dataco.issubset(df.columns):
-        formato = "dataco"
-        fecha = pd.to_datetime(df[COLUMNA_FECHA_DATACO], errors="coerce")
         datos = df[list(RENOMBRAR_DATACO)].rename(columns=RENOMBRAR_DATACO)
+        datos.insert(0, ID, df[COLUMNA_ID_DATACO])
+        fecha = pd.to_datetime(df[COLUMNA_FECHA_DATACO].astype("string").str.strip(), format=FORMATO_FECHA_DATACO, errors="coerce")
         datos["order_month"] = fecha.dt.month
         datos["order_day_of_week"] = fecha.dt.day_of_week
         datos["order_hour"] = fecha.dt.hour
-    elif set(COLUMNAS + [OBJETIVO]).issubset(df.columns):
-        formato = "preparado"
-        datos = df[COLUMNAS + [OBJETIVO]].copy()
+        fecha_invalida = fecha.isna()
+    elif set([ID] + COLUMNAS + [OBJETIVO]).issubset(df.columns):
+        datos = df[[ID] + COLUMNAS + [OBJETIVO]].copy()
+        fecha_invalida = pd.Series(False, index=df.index)
     else:
-        faltantes = sorted(set(COLUMNAS + [OBJETIVO]) - set(df.columns))
+        faltantes = sorted(columnas_dataco - set(df.columns))
         raise ErrorDatos(
-            "Formato no reconocido. Envie el CSV original de DataCo o un CSV con las columnas: "
-            f"{', '.join(COLUMNAS + [OBJETIVO])}. Faltan: {', '.join(faltantes)}"
+            "Formato no reconocido: envíe el CSV original de DataCo. "
+            f"Faltan las columnas: {', '.join(faltantes)}"
         )
 
-    datos = datos[COLUMNAS + [OBJETIVO]]
     for c in COLUMNAS_CATEGORICAS:
         datos[c] = datos[c].astype("string").str.strip()
-    for c in COLUMNAS_NUMERICAS + [OBJETIVO]:
+    texto_original = {c: datos[c] for c in [ID, "quantity", "product_price", "discount_rate", OBJETIVO]}
+    for c in [ID] + COLUMNAS_NUMERICAS + [OBJETIVO]:
         datos[c] = pd.to_numeric(datos[c], errors="coerce")
 
-    validos = (
-        datos.notna().all(axis=1)
-        & datos[OBJETIVO].isin([0, 1])
-        & (datos["quantity"] > 0)
-        & (datos["product_price"] >= 0)
-        & datos["discount_rate"].between(0, 1)
-        & datos["order_month"].between(1, 12)
-        & datos["order_day_of_week"].between(0, 6)
-        & datos["order_hour"].between(0, 23)
-    )
-    for c in COLUMNAS_CATEGORICAS:
-        validos &= datos[c].str.len().fillna(0) > 0
-    datos = datos[validos].copy()
-    if datos.empty:
-        raise ErrorDatos("El archivo no contiene registros validos")
+    # Cada fila inválida se cuenta una sola vez, con el primer motivo que la descarta
+    reglas = [
+        ("identificador vacío o no numérico", datos[ID].isna() | (datos[ID] % 1 != 0) | (datos[ID] <= 0)),
+        ("campo de texto vacío", pd.concat([datos[c].isna() | (datos[c] == "") for c in COLUMNAS_CATEGORICAS], axis=1).any(axis=1)),
+        ("fecha del pedido no válida", fecha_invalida),
+        ("número no válido", pd.concat([datos[c].isna() & texto_original[c].notna() for c in ["quantity", "product_price", "discount_rate", OBJETIVO]], axis=1).any(axis=1)),
+        ("dato numérico vacío", datos[COLUMNAS_NUMERICAS + [OBJETIVO]].isna().any(axis=1)),
+        ("valor fuera de rango", ~(
+            datos[OBJETIVO].isin([0, 1])
+            & (datos["quantity"] > 0) & (datos["quantity"] % 1 == 0)
+            & (datos["product_price"] >= 0)
+            & datos["discount_rate"].between(0, 1)
+            & datos["order_month"].between(1, 12)
+            & datos["order_day_of_week"].between(0, 6)
+            & datos["order_hour"].between(0, 23)
+            & (datos[["order_month", "order_day_of_week", "order_hour"]] % 1 == 0).all(axis=1)
+        )),
+    ]
+    invalida = pd.Series(False, index=datos.index)
+    motivos: dict[str, int] = {}
+    for motivo, mascara in reglas:
+        nuevas = mascara.fillna(True) & ~invalida
+        if nuevas.any():
+            motivos[motivo] = int(nuevas.sum())
+        invalida |= nuevas
 
-    enteros = ["quantity", "order_month", "order_day_of_week", "order_hour", OBJETIVO]
-    datos[enteros] = datos[enteros].astype(int)
-    datos["product_price"] = datos["product_price"].round(2)
-    datos["discount_rate"] = datos["discount_rate"].round(4)
-    return datos.reset_index(drop=True), formato
+    validas = datos[~invalida].copy()
+    enteros = [ID, "quantity", "order_month", "order_day_of_week", "order_hour", OBJETIVO]
+    validas[enteros] = validas[enteros].astype("int64")
+    validas["product_price"] = validas["product_price"].round(2)
+    validas["discount_rate"] = validas["discount_rate"].round(4)
+    return RevisionFilas(
+        validas=validas[[ID] + COLUMNAS + [OBJETIVO]].reset_index(drop=True),
+        filas_enviadas=len(df),
+        invalidas=int(invalida.sum()),
+        motivos_invalidas=motivos,
+    )
+
+
+def datos_desde_predicciones(registros: list[dict]) -> pd.DataFrame:
+    """Convierte predicciones con resultado real (datos enviados + resultado) en registros de entrenamiento."""
+    if not registros:
+        return pd.DataFrame(columns=COLUMNAS + [OBJETIVO])
+    df = pd.DataFrame(registros)
+    # Cada fecha se lee por separado, igual que en la ruta de predicción: puede haber fechas con y sin zona horaria
+    fechas = [datetime.fromisoformat(str(v)) for v in df["order_date"]]
+    df["order_month"] = [f.month for f in fechas]
+    df["order_day_of_week"] = [f.weekday() for f in fechas]
+    df["order_hour"] = [f.hour for f in fechas]
+    df[OBJETIVO] = df["resultado_real"].astype(int)
+    return df[COLUMNAS + [OBJETIVO]]
 
 
 def construir_pipeline(hiperparametros: dict | None = None) -> Pipeline:
