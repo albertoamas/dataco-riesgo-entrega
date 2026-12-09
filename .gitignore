@@ -8,3 +8,6 @@ node_modules/
 backend/model/modelo_v*
 .pytest_cache/
 data/demo/
+
+# Guiones de presentación (personales)
+guion_*.md
