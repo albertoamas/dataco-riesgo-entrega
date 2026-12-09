@@ -154,7 +154,7 @@ export default function Modelo({ alCambiarModelo }: { alCambiarModelo: () => voi
             <span>
               Buscar los mejores hiperparámetros (GridSearchCV)
               <span className="ayuda" style={{ display: 'block', color: 'var(--tinta-3)' }}>
-                Puede tardar varios minutos. Sin esta opción se usan los mejores hiperparámetros encontrados en el notebook y tarda unos segundos.
+                Prueba 24 combinaciones y puede tardar varios minutos. Sin esta opción se usan los hiperparámetros fijos del servicio: los que encontró GridSearchCV en el notebook, ajustados después al probar con el 60 % de los datos (sin early stopping y con 800 árboles). Tarda unos segundos.
               </span>
             </span>
           </label>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
-import { api, ErrorApi, formato, type CargaDataset, type Dataset } from '../api'
+import { api, ErrorApi, formato, type CargaDataset, type Dataset, type Reentrenamiento } from '../api'
 import { Aviso, Encabezado } from '../components/comunes'
 import ResultadoReentrenamiento from '../components/ResultadoReentrenamiento'
 
@@ -34,6 +34,10 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
   const [resultado, setResultado] = useState<CargaDataset | null>(null)
   const [errorCarga, setErrorCarga] = useState<string | null>(null)
   const entrada = useRef<HTMLInputElement>(null)
+  const [buscar, setBuscar] = useState(false)
+  const [entrenando, setEntrenando] = useState(false)
+  const [entreno, setEntreno] = useState<Reentrenamiento | null>(null)
+  const [errorEntreno, setErrorEntreno] = useState<string | null>(null)
 
   const cargar = useCallback(() => {
     api
@@ -76,6 +80,20 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
       setErrorCarga((e as ErrorApi).message)
     } finally {
       setSubiendo(false)
+    }
+  }
+
+  const entrenarAhora = async () => {
+    setEntrenando(true)
+    setEntreno(null)
+    setErrorEntreno(null)
+    try {
+      setEntreno(await api.reentrenar(buscar))
+      alCambiarModelo()
+    } catch (e) {
+      setErrorEntreno((e as ErrorApi).message)
+    } finally {
+      setEntrenando(false)
     }
   }
 
@@ -186,6 +204,36 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
               </div>
             )}
             {resultado?.reentrenamiento && <ResultadoReentrenamiento r={resultado.reentrenamiento} />}
+
+            {!baseVacia && (
+              <div className="pila" style={{ borderTop: '1px solid var(--linea)', paddingTop: '1.25rem' }}>
+                <div>
+                  <h3>Re-entrenar sin cargar un archivo</h3>
+                  <p className="ayuda">
+                    Entrena una nueva versión con todos los registros de la base y las predicciones que tienen resultado real. Se activa solo si cumple
+                    el criterio de calidad.
+                  </p>
+                </div>
+                <label className="casilla">
+                  <input type="checkbox" checked={buscar} onChange={(e) => setBuscar(e.target.checked)} disabled={entrenando} />
+                  <span>
+                    Buscar los mejores hiperparámetros (GridSearchCV)
+                    <span className="ayuda" style={{ display: 'block', color: 'var(--tinta-3)' }}>
+                      Prueba 24 combinaciones y puede tardar varios minutos. Sin esta opción se usan los hiperparámetros fijos del servicio: los que
+                      encontró GridSearchCV en el notebook, ajustados después al probar con el 60 % de los datos (sin early stopping y con 800
+                      árboles). Tarda unos segundos.
+                    </span>
+                  </span>
+                </label>
+                <div className="acciones">
+                  <button className="boton" onClick={entrenarAhora} disabled={entrenando || subiendo}>
+                    {entrenando ? 'Entrenando…' : 'Re-entrenar el modelo'}
+                  </button>
+                </div>
+                {errorEntreno && <Aviso titulo="No se pudo entrenar">{errorEntreno}</Aviso>}
+                {entreno && <ResultadoReentrenamiento r={entreno} />}
+              </div>
+            )}
           </div>
         </section>
 
