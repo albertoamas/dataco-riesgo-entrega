@@ -1041,3 +1041,41 @@ tr.fila-detalle td {
     animation: none;
   }
 }
+
+/* ---------- Contadores de una carga ---------- */
+.contadores {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.contador {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--niebla);
+  border-radius: var(--radio);
+  border-top: 4px solid var(--linea);
+}
+
+.contador-valor {
+  font-family: var(--cond);
+  font-size: var(--t-2xl);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.contador-rotulo {
+  font-weight: 600;
+}
+
+.contador-detalle {
+  font-size: var(--t-xs);
+  color: var(--tinta-2);
+}
+
+@media (max-width: 760px) {
+  .contadores {
+    grid-template-columns: 1fr;
+  }
+}

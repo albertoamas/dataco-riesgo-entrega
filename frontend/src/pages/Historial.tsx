@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, ErrorApi, formato, NOMBRES_CAMPOS, type Historial as THistorial, type PedidoEntrada } from '../api'
+import { api, ErrorApi, formato, NOMBRES_CAMPOS, type Historial as THistorial, type PedidoEntrada, type Prediccion } from '../api'
 import { Aviso, Encabezado, EstadoEntrega } from '../components/comunes'
 
 const TAMANO = 15
@@ -23,6 +23,37 @@ function Detalle({ datos }: { datos: PedidoEntrada }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+function ResultadoReal({ p, alGuardar }: { p: Prediccion; alGuardar: (p: Prediccion) => void }) {
+  const [guardando, setGuardando] = useState(false)
+  const cambiar = (valor: string) => {
+    setGuardando(true)
+    api
+      .resultadoReal(p.id, valor === '' ? null : (Number(valor) as 0 | 1))
+      .then(alGuardar)
+      .finally(() => setGuardando(false))
+  }
+  return (
+    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <select
+        aria-label={`Resultado real del pedido ${p.id}`}
+        value={p.resultado_real === null ? '' : String(p.resultado_real)}
+        disabled={guardando}
+        onChange={(e) => cambiar(e.target.value)}
+        style={{ minWidth: '9rem' }}
+      >
+        <option value="">Sin registrar</option>
+        <option value="1">Llegó tarde</option>
+        <option value="0">Llegó a tiempo</option>
+      </select>
+      {p.acierto !== null && (
+        <span style={{ fontSize: 'var(--t-xs)', fontWeight: 600, color: p.acierto ? 'var(--tiempo)' : 'var(--tarde)' }}>
+          {p.acierto ? 'Acertó' : 'Falló'}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -62,7 +93,7 @@ export default function Historial() {
   return (
     <>
       <Encabezado titulo="Historial de predicciones">
-        Cada pedido evaluado queda registrado con los datos enviados, el resultado y la versión del modelo que lo evaluó.
+        Cada pedido evaluado guarda dos resultados: el que predijo la IA y el real, que se registra cuando el pedido se entrega. Los resultados reales se usan en el siguiente re-entrenamiento.
       </Encabezado>
 
       {error && <Aviso titulo="No se pudo cargar el historial">{error}</Aviso>}
@@ -121,9 +152,10 @@ export default function Historial() {
                     <th>Destino</th>
                     <th>Modo de envío</th>
                     <th>Producto</th>
-                    <th>Resultado</th>
+                    <th>Predicción IA</th>
                     <th className="der">Prob. tardía</th>
                     <th className="der">Modelo</th>
+                    <th>Resultado real</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -156,10 +188,18 @@ export default function Historial() {
                         </td>
                         <td className="der num">{formato.probabilidad(p.probabilidad_tardia)}</td>
                         <td className="der num">v{p.version_modelo}</td>
+                        <td>
+                          <ResultadoReal
+                            p={p}
+                            alGuardar={(nueva) =>
+                              setDatos((d) => (d ? { ...d, elementos: d.elementos.map((x) => (x.id === nueva.id ? nueva : x)) } : d))
+                            }
+                          />
+                        </td>
                       </tr>
                       {abierta === p.id && (
                         <tr className="fila-detalle">
-                          <td colSpan={8}>
+                          <td colSpan={9}>
                             <Detalle datos={p.datos_entrada} />
                           </td>
                         </tr>

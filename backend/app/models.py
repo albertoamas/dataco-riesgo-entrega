@@ -2,9 +2,9 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, BigInteger, Column, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Table, func
+from sqlalchemy import JSON, BigInteger, Column, DateTime, ForeignKey, Integer, LargeBinary, Numeric, SmallInteger, String, Table, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from .database import Base
 
@@ -24,8 +24,10 @@ class Dataset(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     nombre_archivo: Mapped[str] = mapped_column(String(255))
-    formato: Mapped[str] = mapped_column(String(20))
-    total_registros: Mapped[int]
+    filas_enviadas: Mapped[int]
+    filas_cargadas: Mapped[int]
+    filas_duplicadas: Mapped[int]
+    filas_invalidas: Mapped[int]
     activo: Mapped[bool] = mapped_column(default=True)
     fecha_carga: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -35,6 +37,7 @@ class DatoEntrenamiento(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"))
+    order_item_id: Mapped[int] = mapped_column(BigInteger)
     payment_type: Mapped[str] = mapped_column(String(20))
     shipping_mode: Mapped[str] = mapped_column(String(30))
     market: Mapped[str] = mapped_column(String(30))
@@ -66,10 +69,12 @@ class VersionModelo(Base):
     matriz_confusion: Mapped[list] = mapped_column(JsonType)
     registros_entrenamiento: Mapped[int]
     registros_prueba: Mapped[int]
-    ruta_archivo: Mapped[str] = mapped_column(String(255))
+    registros_reales: Mapped[int] = mapped_column(default=0)
+    # El modelo serializado vive en la base; se lee solo cuando hace falta (deferred)
+    modelo: Mapped[bytes] = deferred(mapped_column(LargeBinary))
+    opciones: Mapped[dict] = mapped_column(JsonType)
     cumple_calidad: Mapped[bool]
     activo: Mapped[bool] = mapped_column(default=False)
-    origen: Mapped[str] = mapped_column(String(20), default="api")
     fecha_entrenamiento: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     datasets: Mapped[list[Dataset]] = relationship(secondary=versiones_datasets, lazy="selectin", order_by=Dataset.id)
@@ -83,6 +88,8 @@ class Prediccion(Base):
     datos_entrada: Mapped[dict] = mapped_column(JsonType)
     prediccion: Mapped[int] = mapped_column(SmallInteger)
     probabilidad: Mapped[Decimal] = mapped_column(Numeric(6, 4))
+    resultado_real: Mapped[int | None] = mapped_column(SmallInteger)
     fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    fecha_resultado_real: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     version_modelo: Mapped[VersionModelo] = relationship(lazy="joined")

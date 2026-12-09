@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, ErrorApi, formato, type MetricasModelo, type Reentrenamiento, type VersionModelo } from '../api'
 import { Aviso, Cumple, Encabezado } from '../components/comunes'
 import { BarrasMetricas, GraficoVersiones, MatrizConfusion } from '../components/graficos'
@@ -13,14 +14,24 @@ export default function Modelo({ alCambiarModelo }: { alCambiarModelo: () => voi
   const [resultado, setResultado] = useState<Reentrenamiento | null>(null)
   const [errorEntreno, setErrorEntreno] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
+  const [sinModelo, setSinModelo] = useState(false)
 
   const cargar = useCallback(() => {
-    Promise.all([api.metricas(), api.modelos()])
-      .then(([m, v]) => {
+    api
+      .metricas()
+      .then((m) => {
         setMetricas(m)
-        setVersiones(v)
+        setSinModelo(false)
         setError(null)
       })
+      .catch((e: ErrorApi) => {
+        setMetricas(null)
+        if (e.status === 503) setSinModelo(true)
+        else setError(e.message)
+      })
+    api
+      .modelos()
+      .then(setVersiones)
       .catch((e: ErrorApi) => setError(e.message))
   }, [])
 
@@ -62,6 +73,17 @@ export default function Modelo({ alCambiarModelo }: { alCambiarModelo: () => voi
 
       {error && <Aviso titulo="No se pudieron cargar las métricas">{error}</Aviso>}
 
+      {sinModelo && (
+        <section className="bloque">
+          <div className="vacio">
+            <p>Todavía no hay un modelo activo. El primer modelo se entrena al cargar el primer archivo CSV.</p>
+            <Link to="/datos" className="boton boton-principal">
+              Cargar datos
+            </Link>
+          </div>
+        </section>
+      )}
+
       {metricas && (
         <>
           <section className="bloque">
@@ -89,8 +111,12 @@ export default function Modelo({ alCambiarModelo }: { alCambiarModelo: () => voi
                 <strong className="num">{formato.entero(metricas.total_predicciones)}</strong>
               </span>
               <span>
-                Origen
-                <strong>{metricas.origen === 'notebook' ? 'Notebook (CRISP-ML(Q))' : 'Re-entrenamiento desde la API'}</strong>
+                Acierto real (resultados ingresados)
+                <strong className="num">
+                  {metricas.desempeno_real.exactitud === null
+                    ? 'Sin resultados reales todavía'
+                    : `${formato.porcentaje(metricas.desempeno_real.exactitud)} (${metricas.desempeno_real.aciertos} de ${metricas.desempeno_real.con_resultado_real})`}
+                </strong>
               </span>
             </div>
             <div className="rejilla-modelo">
@@ -109,7 +135,7 @@ export default function Modelo({ alCambiarModelo }: { alCambiarModelo: () => voi
           <section className="bloque">
             <div className="bloque-titulo">
               <h2>Entrenar una nueva versión</h2>
-              <p>Usa todos los datos de entrenamiento activos. La nueva versión reemplaza a la actual solo si cumple el criterio de calidad.</p>
+              <p>Usa todos los registros de la base, más las predicciones con resultado real. La nueva versión reemplaza a la actual solo si cumple el criterio de calidad.</p>
             </div>
             <div className="pila">
               <label className="casilla">
@@ -148,7 +174,6 @@ export default function Modelo({ alCambiarModelo }: { alCambiarModelo: () => voi
                   <tr>
                     <th>Versión</th>
                     <th>Fecha</th>
-                    <th>Origen</th>
                     <th>Entrenada con</th>
                     <th className="der">Registros</th>
                     <th className="der">Accuracy</th>
@@ -165,16 +190,20 @@ export default function Modelo({ alCambiarModelo }: { alCambiarModelo: () => voi
                         <strong>v{v.version}</strong>
                       </td>
                       <td>{formato.fecha(v.fecha_entrenamiento)}</td>
-                      <td>{v.origen === 'notebook' ? 'Notebook' : 'API'}</td>
                       <td>
                         {v.datasets.length === 0 ? (
                           <span style={{ color: 'var(--tinta-3)' }}>Sin registro</span>
                         ) : (
                           v.datasets.map((d) => (
-                            <div key={d.id} title={`${formato.entero(d.total_registros)} registros`}>
+                            <div key={d.id} title={`${formato.entero(d.filas_cargadas)} registros`}>
                               {d.nombre_archivo}
                             </div>
                           ))
+                        )}
+                        {v.registros_reales > 0 && (
+                          <div style={{ color: 'var(--tinta-3)', fontSize: 'var(--t-xs)' }}>
+                            + {formato.entero(v.registros_reales)} predicciones con resultado real
+                          </div>
                         )}
                       </td>
                       <td className="der num">{formato.entero(v.registros_entrenamiento + v.registros_prueba)}</td>
