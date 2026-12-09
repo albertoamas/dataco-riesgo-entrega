@@ -1,129 +1,141 @@
-def test_salud(client):
-    r = client.get("/api/salud")
-    assert r.status_code == 200
-    assert r.json() == {"estado": "ok", "base_datos": True, "modelo_cargado": True, "version_modelo": 1}
+"""Flujo completo, en orden: base vacía, carga inicial, actualización con inválidas y duplicadas,
+predicción con resultado real y re-entrenamiento. Las pruebas comparten la misma base."""
+from conftest import subir
+
+from app.config import settings
 
 
-def test_opciones(client):
-    r = client.get("/api/opciones")
-    assert r.status_code == 200
-    opciones = r.json()["opciones"]
-    assert "First Class" in opciones["shipping_mode"]
-    assert len(opciones["order_country"]) > 100
+def test_base_vacia_sin_modelo(client, pedido):
+    assert client.get("/api/salud").json() == {
+        "estado": "ok", "base_datos": True, "modelo_cargado": False, "version_modelo": None, "registros": 0,
+    }
+    assert client.get("/api/opciones").status_code == 503
+    assert client.get("/api/metricas").status_code == 503
+    assert client.post("/api/predicciones", json=pedido).status_code == 503
+    assert client.post("/api/modelos/reentrenar", json={}).status_code == 400
 
 
-def test_destinos_sin_datos(client):
-    assert client.get("/api/destinos").json() == []
-
-
-def test_prediccion_y_historial(client, pedido):
-    r = client.post("/api/predicciones", json=pedido)
-    assert r.status_code == 201
-    cuerpo = r.json()
-    assert cuerpo["prediccion"] in (0, 1)
-    assert 0 <= cuerpo["probabilidad_tardia"] <= 1
-    assert cuerpo["prediccion"] == int(cuerpo["probabilidad_tardia"] >= 0.5)
-    assert cuerpo["datos_entrada"]["shipping_mode"] == "First Class"
-
-    historial = client.get("/api/predicciones", params={"tamano": 5}).json()
-    assert historial["total"] >= 1
-    assert historial["elementos"][0]["id"] == cuerpo["id"]
-
-    detalle = client.get(f"/api/predicciones/{cuerpo['id']}")
-    assert detalle.status_code == 200
-
-
-def test_first_class_tiene_alto_riesgo(client, pedido):
-    """En los datos, First Class llega tarde en el 95% de los casos."""
-    r = client.post("/api/predicciones", json=pedido)
-    assert r.json()["prediccion"] == 1
-
-
-def test_prediccion_con_categoria_invalida(client, pedido):
-    pedido["payment_type"] = "BITCOIN"
-    r = client.post("/api/predicciones", json=pedido)
-    assert r.status_code == 422
-    assert "payment_type" in r.json()["detail"]
-
-
-def test_prediccion_con_valores_fuera_de_rango(client, pedido):
-    pedido["quantity"] = 0
-    pedido["discount_rate"] = 1.5
-    assert client.post("/api/predicciones", json=pedido).status_code == 422
-
-
-def test_prediccion_inexistente(client):
-    assert client.get("/api/predicciones/999999").status_code == 404
-
-
-def test_metricas(client):
-    r = client.get("/api/metricas")
-    assert r.status_code == 200
-    cuerpo = r.json()
-    assert cuerpo["activo"] is True
-    assert cuerpo["metricas"]["accuracy"] > 0.70
-    assert len(cuerpo["matriz_confusion"]) == 2
-    assert "criterio_calidad" in cuerpo
-
-
-def test_carga_rechaza_archivo_invalido(client):
+def test_archivo_con_formato_incorrecto(client):
     r = client.post("/api/datasets", files={"archivo": ("datos.csv", b"a,b\n1,2\n", "text/csv")})
     assert r.status_code == 400
     r = client.post("/api/datasets", files={"archivo": ("datos.txt", b"a,b\n1,2\n", "text/plain")})
     assert r.status_code == 400
 
 
-def test_reentrenar_sin_datos(client):
-    r = client.post("/api/modelos/reentrenar", json={})
-    assert r.status_code == 400
-
-
-def test_carga_y_reentrenamiento(client, csv_preparado):
-    r = client.post(
-        "/api/datasets",
-        files={"archivo": ("preparado.csv", csv_preparado, "text/csv")},
-        data={"modo": "reemplazar"},
-    )
+def test_carga_inicial_entrena_el_primer_modelo(client, muestra):
+    r = subir(client, muestra.iloc[:5000], "inicial.csv")
     assert r.status_code == 201, r.text
-    assert r.json()["dataset"]["formato"] == "preparado"
-    dataset_id = r.json()["dataset"]["id"]
-    destinos = client.get("/api/destinos").json()
-    assert {"market": "LATAM", "order_region": "South America", "order_country": "Brasil"} in destinos
-
-    r = client.post("/api/modelos/reentrenar", json={"activar_si_cumple": False})
-    assert r.status_code == 200, r.text
     cuerpo = r.json()
-    assert cuerpo["activado"] is False
-    assert cuerpo["nueva_version"]["version"] == 2
-    assert cuerpo["version_anterior"]["version"] == 1
-    # Trazabilidad: la nueva versión queda ligada al dataset con el que se entrenó
-    assert [d["id"] for d in cuerpo["nueva_version"]["datasets"]] == [dataset_id]
+    assert (cuerpo["filas_enviadas"], cuerpo["filas_cargadas"], cuerpo["filas_duplicadas"], cuerpo["filas_invalidas"]) == (5000, 5000, 0, 0)
+    assert cuerpo["reentrenamiento"]["activado"] is True
+    assert cuerpo["reentrenamiento"]["nueva_version"]["version"] == 1
+    assert cuerpo["reentrenamiento"]["version_anterior"] is None
 
-    modelos = client.get("/api/modelos").json()
-    assert [m["version"] for m in modelos] == [2, 1]
-    assert client.get("/api/salud").json()["version_modelo"] == 1
+    salud = client.get("/api/salud").json()
+    assert salud["modelo_cargado"] is True and salud["version_modelo"] == 1 and salud["registros"] == 5000
 
 
-def test_activar_version(client):
-    r = client.post("/api/modelos/2/activar")
+def test_actualizacion_cuenta_invalidas_duplicadas_y_nuevas(client, muestra):
+    """El ejemplo del enunciado: 200 filas = 120 nuevas + 30 duplicadas + 50 inválidas."""
+    nuevas = muestra.iloc[5000:5120].copy()
+    duplicadas = muestra.iloc[:30].copy()  # ya están en la base
+    invalidas = muestra.iloc[5120:5170].copy()
+    invalidas.iloc[0:10, invalidas.columns.get_loc("Shipping Mode")] = ""
+    invalidas.iloc[10:20, invalidas.columns.get_loc("Order Item Quantity")] = 0
+    invalidas.iloc[20:30, invalidas.columns.get_loc("Order Item Discount Rate")] = 1.5
+    invalidas.iloc[30:40, invalidas.columns.get_loc("order date (DateOrders)")] = "fecha"
+    invalidas.iloc[40:50, invalidas.columns.get_loc("Late_delivery_risk")] = 7
+    archivo = __import__("pandas").concat([nuevas, duplicadas, invalidas]).sample(frac=1, random_state=1)
+
+    r = subir(client, archivo, "actualizacion.csv", reentrenar="false")
+    assert r.status_code == 201, r.text
+    cuerpo = r.json()
+    assert (cuerpo["filas_enviadas"], cuerpo["filas_cargadas"], cuerpo["filas_duplicadas"], cuerpo["filas_invalidas"]) == (200, 120, 30, 50)
+    assert cuerpo["mensaje"] == (
+        "Se enviaron 200 filas para carga: se cargaron 120 filas exitosamente, "
+        "30 filas no fueron cargadas por duplicidad y 50 eran inválidas."
+    )
+    assert sum(cuerpo["motivos_invalidas"].values()) == 50
+    assert cuerpo["total_registros_activos"] == 5120
+    assert cuerpo["reentrenamiento"] is None
+
+    historial = client.get("/api/datasets").json()
+    assert historial[0]["filas_cargadas"] == 120 and historial[0]["filas_duplicadas"] == 30
+
+
+def test_duplicados_dentro_del_mismo_archivo(client, muestra):
+    nuevas = muestra.iloc[5200:5210]
+    r = subir(client, __import__("pandas").concat([nuevas, nuevas]), "repetido.csv", reentrenar="false")
+    cuerpo = r.json()
+    assert (cuerpo["filas_cargadas"], cuerpo["filas_duplicadas"]) == (10, 10)
+
+
+def test_prediccion_guarda_dos_resultados(client, pedido):
+    r = client.post("/api/predicciones", json=pedido)
+    assert r.status_code == 201
+    p = r.json()
+    assert p["prediccion"] in (0, 1) and p["resultado_real"] is None and p["acierto"] is None
+
+    r = client.put(f"/api/predicciones/{p['id']}/resultado-real", json={"resultado_real": p["prediccion"]})
     assert r.status_code == 200
+    assert r.json()["resultado_real"] == p["prediccion"] and r.json()["acierto"] is True
+
+    otra = client.post("/api/predicciones", json=pedido).json()
+    r = client.put(f"/api/predicciones/{otra['id']}/resultado-real", json={"resultado_real": 1 - otra["prediccion"]})
+    assert r.json()["acierto"] is False
+
+    real = client.get("/api/metricas").json()["desempeno_real"]
+    assert real == {"con_resultado_real": 2, "aciertos": 1, "exactitud": 0.5}
+
+    assert client.put("/api/predicciones/999999/resultado-real", json={"resultado_real": 1}).status_code == 404
+    assert client.put(f"/api/predicciones/{p['id']}/resultado-real", json={"resultado_real": 5}).status_code == 422
+
+
+def test_prediccion_ignora_espacios_sobrantes(client, pedido):
+    pedido["order_region"] = " South America  "
+    assert client.post("/api/predicciones", json=pedido).status_code == 201
+
+
+def test_prediccion_invalida(client, pedido):
+    pedido["payment_type"] = "BITCOIN"
+    assert client.post("/api/predicciones", json=pedido).status_code == 422
+
+
+def test_reentrenamiento_usa_registros_y_resultados_reales(client):
+    r = client.post("/api/modelos/reentrenar", json={})
+    assert r.status_code == 200, r.text
+    nueva = r.json()["nueva_version"]
+    assert nueva["version"] == 2
+    assert nueva["registros_reales"] == 2  # las dos predicciones con resultado real
+    assert nueva["registros_entrenamiento"] + nueva["registros_prueba"] == 5130 + 2
+    assert [d["nombre_archivo"] for d in nueva["datasets"]] == ["inicial.csv", "actualizacion.csv", "repetido.csv"]
+
+
+def test_criterio_de_calidad_bloquea_la_activacion(client, monkeypatch):
+    monkeypatch.setattr(settings, "min_accuracy", 0.99)
+    r = client.post("/api/modelos/reentrenar", json={})
+    assert r.json()["activado"] is False
     assert client.get("/api/salud").json()["version_modelo"] == 2
-    client.post("/api/modelos/1/activar")
+
+
+def test_activar_version_anterior(client):
+    assert client.post("/api/modelos/1/activar").status_code == 200
+    assert client.get("/api/salud").json()["version_modelo"] == 1
     assert client.post("/api/modelos/99/activar").status_code == 404
 
 
-def test_reentrenamiento_solo_usa_y_registra_datasets_activos(client, csv_preparado):
-    """Al reemplazar los datos, la versión nueva se liga solo al archivo nuevo y la anterior conserva el suyo."""
-    anterior = client.get("/api/modelos").json()[0]
-    r = client.post(
-        "/api/datasets",
-        files={"archivo": ("nuevo.csv", csv_preparado, "text/csv")},
-        data={"modo": "reemplazar", "reentrenar": "true"},
-    )
-    assert r.status_code == 201, r.text
-    nuevo_id = r.json()["dataset"]["id"]
-    nueva = r.json()["reentrenamiento"]["nueva_version"]
-    assert [d["id"] for d in nueva["datasets"]] == [nuevo_id]
+def test_modo_reemplazar(client, muestra):
+    """Se mantiene para uso administrativo: desactiva los archivos anteriores."""
+    r = subir(client, muestra.iloc[:3000], "reemplazo.csv", modo="reemplazar", reentrenar="false")
+    cuerpo = r.json()
+    assert cuerpo["filas_cargadas"] == 3000 and cuerpo["filas_duplicadas"] == 0
+    assert cuerpo["total_registros_activos"] == 3000
 
-    versiones = {m["version"]: m for m in client.get("/api/modelos").json()}
-    assert versiones[anterior["version"]]["datasets"] == anterior["datasets"]
+
+def test_reemplazo_sin_filas_validas_no_toca_los_datos_activos(client, muestra):
+    antes = client.get("/api/salud").json()["registros"]
+    malas = muestra.iloc[:5].copy()
+    malas["Order Item Quantity"] = 0
+    cuerpo = subir(client, malas, "todas_invalidas.csv", modo="reemplazar", reentrenar="false").json()
+    assert (cuerpo["filas_cargadas"], cuerpo["filas_invalidas"]) == (0, 5)
+    assert client.get("/api/salud").json()["registros"] == antes

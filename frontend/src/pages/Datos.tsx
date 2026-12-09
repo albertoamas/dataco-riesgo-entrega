@@ -1,10 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
-import { api, ErrorApi, formato, type CargaDataset, type Dataset } from '../api'
+import { api, ErrorApi, formato, type CargaDataset, type Dataset, type Reentrenamiento } from '../api'
 import { Aviso, Encabezado } from '../components/comunes'
 import ResultadoReentrenamiento from '../components/ResultadoReentrenamiento'
 
-const COLUMNAS_PREPARADAS =
-  'payment_type, shipping_mode, market, order_region, order_country, customer_segment, category_name, quantity, product_price, discount_rate, order_month, order_day_of_week, order_hour, late_delivery_risk'
+/** Los tres contadores de una carga: nuevas (se guardan), duplicadas e inválidas (no se guardan). */
+function Contadores({ cargadas, duplicadas, invalidas }: { cargadas: number; duplicadas: number; invalidas: number }) {
+  const items = [
+    { valor: cargadas, rotulo: 'Cargadas', detalle: 'filas nuevas guardadas en la base', color: 'var(--tiempo)' },
+    { valor: duplicadas, rotulo: 'Duplicadas', detalle: 'ya estaban en la base o repetidas en el archivo', color: 'var(--ambar)' },
+    { valor: invalidas, rotulo: 'Inválidas', detalle: 'datos vacíos, mal escritos o fuera de rango', color: 'var(--tarde)' },
+  ]
+  return (
+    <div className="contadores">
+      {items.map((i) => (
+        <div key={i.rotulo} className="contador" style={{ borderTopColor: i.color }}>
+          <span className="contador-valor num">{formato.entero(i.valor)}</span>
+          <span className="contador-rotulo">{i.rotulo}</span>
+          <span className="contador-detalle">{i.detalle}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void }) {
   const [datasets, setDatasets] = useState<Dataset[]>([])
@@ -17,6 +34,10 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
   const [resultado, setResultado] = useState<CargaDataset | null>(null)
   const [errorCarga, setErrorCarga] = useState<string | null>(null)
   const entrada = useRef<HTMLInputElement>(null)
+  const [buscar, setBuscar] = useState(false)
+  const [entrenando, setEntrenando] = useState(false)
+  const [entreno, setEntreno] = useState<Reentrenamiento | null>(null)
+  const [errorEntreno, setErrorEntreno] = useState<string | null>(null)
 
   const cargar = useCallback(() => {
     api
@@ -62,18 +83,40 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
     }
   }
 
-  const activos = datasets.filter((d) => d.activo).reduce((a, d) => a + d.total_registros, 0)
+  const entrenarAhora = async () => {
+    setEntrenando(true)
+    setEntreno(null)
+    setErrorEntreno(null)
+    try {
+      setEntreno(await api.reentrenar(buscar))
+      alCambiarModelo()
+    } catch (e) {
+      setErrorEntreno((e as ErrorApi).message)
+    } finally {
+      setEntrenando(false)
+    }
+  }
+
+  const activos = datasets.filter((d) => d.activo).reduce((a, d) => a + d.filas_cargadas, 0)
+  const baseVacia = datasets.length === 0
 
   return (
     <>
       <Encabezado titulo="Datos de entrenamiento">
-        Envía nuevos pedidos con su resultado real de entrega para que el modelo aprenda de información actualizada.
+        Carga pedidos con su resultado real de entrega. Cada fila se revisa: las nuevas se guardan en la base de datos, y las
+        duplicadas o inválidas se cuentan pero no se cargan.
       </Encabezado>
 
-      <div className="rejilla-datos">
+      {baseVacia && !error && (
+        <Aviso tipo="atencion" titulo="La base de datos está vacía">
+          Carga el primer archivo CSV para registrar los datos y entrenar la primera versión del modelo.
+        </Aviso>
+      )}
+
+      <div className="rejilla-datos" style={{ marginTop: baseVacia ? '1.5rem' : 0 }}>
         <section className="bloque">
           <div className="bloque-titulo">
-            <h2>Enviar archivo</h2>
+            <h2>{baseVacia ? 'Carga inicial' : 'Actualizar registros'}</h2>
           </div>
           <div className="pila">
             <label
@@ -98,14 +141,14 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
               ) : (
                 <>
                   <strong>Arrastra un CSV o selecciónalo</strong>
-                  <span className="ayuda">CSV original de DataCo o con las columnas ya preparadas</span>
+                  <span className="ayuda">Formato original de DataCo</span>
                 </>
               )}
             </label>
 
             <div className="campo">
               <span className="rotulo" id="modo-carga">
-                Qué hacer con los datos actuales
+                Qué hacer con los registros actuales
               </span>
               <div className="segmentado" role="group" aria-labelledby="modo-carga">
                 <button type="button" aria-pressed={modo === 'agregar'} onClick={() => setModo('agregar')}>
@@ -117,55 +160,92 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
               </div>
               <span className="ayuda">
                 {modo === 'agregar'
-                  ? 'El modelo se entrenará con los datos actuales más los del archivo.'
-                  : 'Los archivos anteriores quedan inactivos y el modelo se entrenará solo con este archivo.'}
+                  ? 'Se guardan solo las filas nuevas; las duplicadas se cuentan y se descartan.'
+                  : 'Los archivos anteriores quedan inactivos. Se entrena con este archivo y con las predicciones que tienen resultado real.'}
               </span>
             </div>
 
             <label className="casilla">
               <input type="checkbox" checked={reentrenar} onChange={(e) => setReentrenar(e.target.checked)} />
-              <span>Entrenar una nueva versión del modelo después de cargar</span>
+              <span>{baseVacia ? 'Entrenar el primer modelo después de cargar' : 'Entrenar una nueva versión del modelo después de cargar'}</span>
             </label>
 
             <div className="acciones">
               <button className="boton boton-principal" onClick={subir} disabled={!archivo || subiendo || !!errorCarga}>
-                {subiendo ? (reentrenar ? 'Cargando y entrenando…' : 'Cargando…') : 'Cargar archivo'}
+                {subiendo ? (reentrenar ? 'Revisando, cargando y entrenando…' : 'Revisando y cargando…') : 'Cargar archivo'}
               </button>
             </div>
 
             {errorCarga && <Aviso titulo="No se pudo cargar el archivo">{errorCarga}</Aviso>}
+
             {resultado && (
-              <Aviso tipo="ok" titulo={resultado.mensaje}>
-                {resultado.registros_descartados > 0 && `Se descartaron ${formato.entero(resultado.registros_descartados)} filas con datos incompletos o inválidos. `}
-                Ahora hay {formato.entero(resultado.total_registros_activos)} registros activos para entrenar.
-              </Aviso>
+              <div className="pila">
+                <Aviso tipo={resultado.filas_cargadas > 0 ? 'ok' : 'atencion'} titulo="Resultado de la carga">
+                  {resultado.mensaje}
+                </Aviso>
+                <Contadores cargadas={resultado.filas_cargadas} duplicadas={resultado.filas_duplicadas} invalidas={resultado.filas_invalidas} />
+                {Object.keys(resultado.motivos_invalidas).length > 0 && (
+                  <div>
+                    <p className="grafico-titulo">Motivos de las filas inválidas</p>
+                    <table>
+                      <tbody>
+                        {Object.entries(resultado.motivos_invalidas).map(([motivo, n]) => (
+                          <tr key={motivo}>
+                            <td>{motivo}</td>
+                            <td className="der num">{formato.entero(n)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <p className="ayuda">La base de datos tiene ahora {formato.entero(resultado.total_registros_activos)} registros activos.</p>
+                {resultado.error_reentrenamiento && <Aviso titulo="No se pudo entrenar">{resultado.error_reentrenamiento}</Aviso>}
+              </div>
             )}
             {resultado?.reentrenamiento && <ResultadoReentrenamiento r={resultado.reentrenamiento} />}
 
-            <details>
-              <summary style={{ cursor: 'pointer', fontSize: 'var(--t-sm)', color: 'var(--tinta-2)' }}>Formatos de archivo aceptados</summary>
-              <div style={{ fontSize: 'var(--t-sm)', color: 'var(--tinta-2)', marginTop: '0.5rem', display: 'grid', gap: '0.5rem' }}>
-                <p>
-                  <strong>CSV original de DataCo</strong> (DataCoSupplyChainDataset.csv). El servicio selecciona las columnas útiles, calcula mes, día y hora del pedido, y descarta las
-                  columnas con fuga de información.
-                </p>
-                <p>
-                  <strong>CSV preparado</strong> con las columnas: <code style={{ wordBreak: 'break-word' }}>{COLUMNAS_PREPARADAS}</code>
-                </p>
+            {!baseVacia && (
+              <div className="pila" style={{ borderTop: '1px solid var(--linea)', paddingTop: '1.25rem' }}>
+                <div>
+                  <h3>Re-entrenar sin cargar un archivo</h3>
+                  <p className="ayuda">
+                    Entrena una nueva versión con todos los registros de la base y las predicciones que tienen resultado real. Se activa solo si cumple
+                    el criterio de calidad.
+                  </p>
+                </div>
+                <label className="casilla">
+                  <input type="checkbox" checked={buscar} onChange={(e) => setBuscar(e.target.checked)} disabled={entrenando} />
+                  <span>
+                    Buscar los mejores hiperparámetros (GridSearchCV)
+                    <span className="ayuda" style={{ display: 'block', color: 'var(--tinta-3)' }}>
+                      Prueba 24 combinaciones y puede tardar varios minutos. Sin esta opción se usan los hiperparámetros fijos del servicio: los que
+                      encontró GridSearchCV en el notebook, ajustados después al probar con el 60 % de los datos (sin early stopping y con 800
+                      árboles). Tarda unos segundos.
+                    </span>
+                  </span>
+                </label>
+                <div className="acciones">
+                  <button className="boton" onClick={entrenarAhora} disabled={entrenando || subiendo}>
+                    {entrenando ? 'Entrenando…' : 'Re-entrenar el modelo'}
+                  </button>
+                </div>
+                {errorEntreno && <Aviso titulo="No se pudo entrenar">{errorEntreno}</Aviso>}
+                {entreno && <ResultadoReentrenamiento r={entreno} />}
               </div>
-            </details>
+            )}
           </div>
         </section>
 
         <section className="bloque">
           <div className="bloque-titulo">
-            <h2>Archivos cargados</h2>
-            <p className="num">{formato.entero(activos)} registros activos</p>
+            <h2>Historial de cargas</h2>
+            <p className="num">{formato.entero(activos)} registros en la base</p>
           </div>
-          {error && <Aviso titulo="No se pudieron cargar los archivos">{error}</Aviso>}
-          {datasets.length === 0 && !error ? (
+          {error && <Aviso titulo="No se pudo leer el historial">{error}</Aviso>}
+          {baseVacia && !error ? (
             <div className="vacio">
-              <p>Todavía no hay datos de entrenamiento. Carga el CSV de DataCo para empezar.</p>
+              <p>Todavía no se cargó ningún archivo.</p>
             </div>
           ) : (
             <div className="tabla-marco">
@@ -173,23 +253,26 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
                 <thead>
                   <tr>
                     <th>Archivo</th>
-                    <th>Cargado</th>
-                    <th className="der">Registros</th>
-                    <th>Estado</th>
+                    <th className="der">Enviadas</th>
+                    <th className="der">Cargadas</th>
+                    <th className="der">Duplicadas</th>
+                    <th className="der">Inválidas</th>
                   </tr>
                 </thead>
                 <tbody>
                   {datasets.map((d) => (
-                    <tr key={d.id}>
+                    <tr key={d.id} style={d.activo ? undefined : { opacity: 0.55 }}>
                       <td>
                         {d.nombre_archivo}
-                        <div style={{ color: 'var(--tinta-3)', fontSize: 'var(--t-xs)' }}>{d.formato === 'dataco' ? 'Formato DataCo' : 'Formato preparado'}</div>
+                        <div style={{ color: 'var(--tinta-3)', fontSize: 'var(--t-xs)' }}>
+                          {formato.fecha(d.fecha_carga)}
+                          {d.activo ? '' : ' · inactivo'}
+                        </div>
                       </td>
-                      <td>{formato.fecha(d.fecha_carga)}</td>
-                      <td className="der num">{formato.entero(d.total_registros)}</td>
-                      <td>
-                        <span className={`estado ${d.activo ? 'estado-tiempo' : 'estado-neutro'}`}>{d.activo ? 'En uso' : 'Inactivo'}</span>
-                      </td>
+                      <td className="der num">{formato.entero(d.filas_enviadas)}</td>
+                      <td className="der num">{formato.entero(d.filas_cargadas)}</td>
+                      <td className="der num">{formato.entero(d.filas_duplicadas)}</td>
+                      <td className="der num">{formato.entero(d.filas_invalidas)}</td>
                     </tr>
                   ))}
                 </tbody>

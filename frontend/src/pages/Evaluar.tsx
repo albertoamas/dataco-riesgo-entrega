@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { api, ErrorApi, type Categoria, type Destino, type PedidoEntrada, type Prediccion } from '../api'
 import { Aviso, Encabezado } from '../components/comunes'
 import EtiquetaEnvio from '../components/EtiquetaEnvio'
@@ -34,6 +35,7 @@ export default function Evaluar() {
   const [error, setError] = useState<string | null>(null)
   const [errorCarga, setErrorCarga] = useState<string | null>(null)
   const refEtiqueta = useRef<HTMLDivElement>(null)
+  const [sinModelo, setSinModelo] = useState(false)
 
   useEffect(() => {
     Promise.all([api.opciones(), api.destinos()])
@@ -41,7 +43,7 @@ export default function Evaluar() {
         setOpciones(o.opciones)
         setDestinos(d)
       })
-      .catch((e: ErrorApi) => setErrorCarga(e.message))
+      .catch((e: ErrorApi) => (e.status === 503 ? setSinModelo(true) : setErrorCarga(e.message)))
   }, [])
 
   // Cascada mercado -> región -> país usando las combinaciones reales de los datos
@@ -128,6 +130,17 @@ export default function Evaluar() {
       <Encabezado titulo="Evaluar pedido">
         Antes de despachar, revisa si el pedido corre riesgo de llegar tarde. El modelo usa solo datos conocidos al registrar el pedido.
       </Encabezado>
+
+      {sinModelo && (
+        <section className="bloque">
+          <div className="vacio">
+            <p>Todavía no hay un modelo entrenado. Primero carga un archivo CSV con datos históricos.</p>
+            <Link to="/datos" className="boton boton-principal">
+              Cargar datos
+            </Link>
+          </div>
+        </section>
+      )}
 
       {errorCarga && (
         <Aviso titulo="No se pudo cargar el formulario">

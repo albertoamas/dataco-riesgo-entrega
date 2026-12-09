@@ -19,11 +19,11 @@ def version_a_salida(v: VersionModelo) -> VersionModeloSalida:
         matriz_confusion=v.matriz_confusion,
         registros_entrenamiento=v.registros_entrenamiento,
         registros_prueba=v.registros_prueba,
+        registros_reales=v.registros_reales,
         cumple_calidad=v.cumple_calidad,
         activo=v.activo,
-        origen=v.origen,
         fecha_entrenamiento=v.fecha_entrenamiento,
-        datasets=[DatasetResumen(id=d.id, nombre_archivo=d.nombre_archivo, total_registros=d.total_registros) for d in v.datasets],
+        datasets=[DatasetResumen(id=d.id, nombre_archivo=d.nombre_archivo, filas_cargadas=d.filas_cargadas) for d in v.datasets],
     )
 
 
@@ -33,7 +33,10 @@ def prediccion_a_salida(p: Prediccion) -> PrediccionSalida:
         prediccion=p.prediccion,
         etiqueta=ETIQUETAS[p.prediccion],
         probabilidad_tardia=float(p.probabilidad),
+        resultado_real=p.resultado_real,
+        acierto=None if p.resultado_real is None else p.resultado_real == p.prediccion,
         version_modelo=p.version_modelo.version,
         fecha=p.fecha,
+        fecha_resultado_real=p.fecha_resultado_real,
         datos_entrada=p.datos_entrada,
     )

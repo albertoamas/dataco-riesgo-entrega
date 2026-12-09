@@ -29,8 +29,11 @@ export interface Prediccion {
   prediccion: 0 | 1
   etiqueta: string
   probabilidad_tardia: number
+  resultado_real: 0 | 1 | null
+  acierto: boolean | null
   version_modelo: number
   fecha: string
+  fecha_resultado_real: string | null
   datos_entrada: PedidoEntrada
 }
 
@@ -57,16 +60,23 @@ export interface VersionModelo {
   matriz_confusion: number[][]
   registros_entrenamiento: number
   registros_prueba: number
+  registros_reales: number
   cumple_calidad: boolean
   activo: boolean
-  origen: 'notebook' | 'api'
   fecha_entrenamiento: string
-  datasets: { id: number; nombre_archivo: string; total_registros: number }[]
+  datasets: { id: number; nombre_archivo: string; filas_cargadas: number }[]
+}
+
+export interface DesempenoReal {
+  con_resultado_real: number
+  aciertos: number
+  exactitud: number | null
 }
 
 export interface MetricasModelo extends VersionModelo {
   criterio_calidad: { min_accuracy: number; min_f1: number; min_roc_auc: number }
   total_predicciones: number
+  desempeno_real: DesempenoReal
 }
 
 export interface Reentrenamiento {
@@ -80,18 +90,25 @@ export interface Reentrenamiento {
 export interface Dataset {
   id: number
   nombre_archivo: string
-  formato: 'dataco' | 'preparado'
-  total_registros: number
+  filas_enviadas: number
+  filas_cargadas: number
+  filas_duplicadas: number
+  filas_invalidas: number
   activo: boolean
   fecha_carga: string
 }
 
 export interface CargaDataset {
   mensaje: string
+  filas_enviadas: number
+  filas_cargadas: number
+  filas_duplicadas: number
+  filas_invalidas: number
+  motivos_invalidas: Record<string, number>
   dataset: Dataset
-  registros_descartados: number
   total_registros_activos: number
   reentrenamiento: Reentrenamiento | null
+  error_reentrenamiento: string | null
 }
 
 export interface Salud {
@@ -99,6 +116,7 @@ export interface Salud {
   base_datos: boolean
   modelo_cargado: boolean
   version_modelo: number | null
+  registros: number
 }
 
 export interface Destino {
@@ -156,6 +174,8 @@ export const api = {
     if (prediccion !== undefined) q.set('prediccion', String(prediccion))
     return pedir<Historial>(`/api/predicciones?${q}`)
   },
+  resultadoReal: (id: number, resultado: 0 | 1 | null) =>
+    pedir<Prediccion>(`/api/predicciones/${id}/resultado-real`, { ...json({ resultado_real: resultado }), method: 'PUT' }),
   metricas: () => pedir<MetricasModelo>('/api/metricas'),
   modelos: () => pedir<VersionModelo[]>('/api/modelos'),
   reentrenar: (buscar_hiperparametros: boolean) =>

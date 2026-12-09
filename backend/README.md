@@ -13,11 +13,8 @@ python -m venv .venv
 .venv\Scripts\activate          # Windows
 pip install -r backend/requirements.txt
 
-# 3. Carga inicial: inserta data/DataCoSupplyChainDataset.csv y registra el modelo del notebook como versión 1
+# 3. Servidor (la base empieza vacía; la carga inicial se hace desde la web o con POST /api/datasets)
 cd backend
-python -m app.seed
-
-# 4. Servidor
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -32,12 +29,13 @@ uvicorn app.main:app --reload --port 8000
 | POST | `/api/predicciones` | Enviar datos al modelo y obtener la predicción |
 | GET | `/api/predicciones` | Historial de predicciones (paginado, filtro por resultado) |
 | GET | `/api/predicciones/{id}` | Detalle de una predicción |
+| PUT | `/api/predicciones/{id}/resultado-real` | Registrar el resultado real del pedido |
 | GET | `/api/metricas` | Métricas de rendimiento del modelo activo |
 | GET | `/api/modelos` | Historial de versiones del modelo |
 | POST | `/api/modelos/reentrenar` | Re-entrenar el modelo con los datos actualizados |
 | POST | `/api/modelos/{version}/activar` | Volver a una versión anterior (rollback) |
-| POST | `/api/datasets` | Enviar archivo de entrenamiento (CSV) |
-| GET | `/api/datasets` | Archivos de entrenamiento cargados |
+| POST | `/api/datasets` | Carga inicial o actualización de registros desde un CSV (valida, descarta duplicados y re-entrena) |
+| GET | `/api/datasets` | Historial de cargas con filas cargadas, duplicadas e inválidas |
 | GET | `/api/opciones` | Valores válidos de las variables categóricas |
 | GET | `/api/salud` | Estado del servicio |
 
@@ -55,6 +53,5 @@ Los tests crean una base de datos separada `dataco_test` en el mismo contenedor,
 | Variable | Valor por defecto |
 |---|---|
 | `DATABASE_URL` | `postgresql+psycopg://dataco:dataco@localhost:5433/dataco` |
-| `MODEL_DIR` | `backend/model` |
 | `CORS_ORIGINS` | `["http://localhost:5180"]` |
 | `MIN_ACCURACY` / `MIN_F1` / `MIN_ROC_AUC` | `0.70` / `0.70` / `0.80` |

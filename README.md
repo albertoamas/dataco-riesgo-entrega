@@ -51,11 +51,17 @@ python -m venv .venv
 pip install -r backend/requirements.txt
 
 cd backend
-python -m app.seed                     # carga el CSV y registra el modelo v1
 uvicorn app.main:app --reload --port 8000
 ```
 
 Swagger UI: <http://localhost:8000/docs>
+
+La base empieza vacía. El primer modelo se entrena al cargar un CSV desde la página **Datos de entrenamiento**. Para generar los archivos de demostración (60 % / 200 filas / 30 % / 10 %):
+
+```bash
+# desde la raíz del repositorio (no desde backend/)
+python scripts/generar_csv_demo.py     # escribe en data/demo/
+```
 
 ### 4. Cliente web
 
@@ -69,7 +75,7 @@ npm run dev                            # http://localhost:5180
 
 ```bash
 cd backend
-pytest                                 # 18 pruebas; usan una base de datos separada
+pytest                                 # 24 pruebas; usan una base de datos separada
 ```
 
 ### Re-generar el modelo desde el notebook (opcional)
@@ -79,7 +85,7 @@ pip install -r notebooks/requirements.txt
 jupyter nbconvert --to notebook --execute --inplace notebooks/01_entrenamiento_crisp_ml.ipynb
 ```
 
-El notebook vuelve a escribir `backend/model/modelo.joblib` y `backend/model/metricas.json`.
+El notebook escribe `backend/model/modelo.joblib` y `backend/model/metricas.json` como resultado del experimento. El servicio no usa esos archivos: entrena y guarda sus modelos en la base de datos.
 
 ## API REST
 

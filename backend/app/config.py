@@ -9,7 +9,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://dataco:dataco@localhost:5433/dataco"
-    model_dir: Path = BACKEND_DIR / "model"
     cors_origins: list[str] = ["http://localhost:5180", "http://127.0.0.1:5180"]
     max_upload_mb: int = 200
 
