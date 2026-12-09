@@ -43,6 +43,14 @@ def test_filas_invalidas_con_su_motivo(cambio, motivo):
     assert r.motivos_invalidas == {motivo: 1}
 
 
+@pytest.mark.parametrize("cambio", [{"order_month": 13}, {"order_day_of_week": 7}, {"order_hour": 24}, {"order_hour": 10.5}])
+def test_formato_interno_rechaza_fecha_fuera_de_rango(cambio):
+    base = {ml.ID: 1, **{c: v for c, v in zip(ml.COLUMNAS, ["DEBIT", "First Class", "LATAM", "South America", "Brasil", "Consumer", "Cleats", 1, 59.99, 0.1, 1, 2, 22])}, ml.OBJETIVO: 1}
+    r = ml.revisar_filas(pd.DataFrame([base, {**base, ml.ID: 2, **cambio}]))
+    assert (len(r.validas), r.invalidas) == (1, 1)
+    assert r.motivos_invalidas == {"valor fuera de rango": 1}
+
+
 def test_formato_desconocido_rechaza_el_archivo():
     with pytest.raises(ml.ErrorDatos):
         ml.revisar_filas(pd.DataFrame({"a": [1]}))
@@ -62,6 +70,20 @@ def test_predicciones_con_resultado_real_se_convierten_en_registros():
     }])
     assert list(datos.columns) == ml.COLUMNAS + [ml.OBJETIVO]
     assert (datos.loc[0, "order_month"], datos.loc[0, "order_hour"], datos.loc[0, ml.OBJETIVO]) == (11, 14, 0)
+
+
+def test_predicciones_con_fechas_con_y_sin_zona_horaria():
+    base = {
+        "payment_type": "DEBIT", "shipping_mode": "First Class", "market": "LATAM", "order_region": "South America",
+        "order_country": "Brasil", "customer_segment": "Consumer", "category_name": "Cleats", "quantity": 2,
+        "product_price": 59.99, "discount_rate": 0.05, "resultado_real": 1,
+    }
+    datos = ml.datos_desde_predicciones([
+        {**base, "order_date": "2026-11-23T14:30:00"},
+        {**base, "order_date": "2026-11-24T09:15:00Z"},
+    ])
+    assert datos["order_hour"].tolist() == [14, 9]
+    assert datos["order_day_of_week"].tolist() == [0, 1]
 
 
 def test_cumple_calidad_exige_las_tres_metricas():

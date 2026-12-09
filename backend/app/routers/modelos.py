@@ -30,10 +30,14 @@ def obtener_metricas(db: Session = Depends(get_db)):
     version = db.scalar(select(VersionModelo).where(VersionModelo.activo))
     if version is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Todavía no hay un modelo entrenado")
-    de_esta_version = Prediccion.version_modelo_id == version.id
-    total = db.scalar(select(func.count()).select_from(Prediccion).where(de_esta_version))
-    con_real = db.scalar(select(func.count()).select_from(Prediccion).where(de_esta_version, Prediccion.resultado_real.is_not(None)))
-    aciertos = db.scalar(select(func.count()).select_from(Prediccion).where(de_esta_version, Prediccion.resultado_real == Prediccion.prediccion))
+    # Una sola consulta: los tres conteos salen del mismo estado de la base
+    total, con_real, aciertos = db.execute(
+        select(
+            func.count(),
+            func.count().filter(Prediccion.resultado_real.is_not(None)),
+            func.count().filter(Prediccion.resultado_real == Prediccion.prediccion),
+        ).where(Prediccion.version_modelo_id == version.id)
+    ).one()
     return MetricasModeloSalida(
         **version_a_salida(version).model_dump(),
         criterio_calidad=CriterioCalidad(min_accuracy=settings.min_accuracy, min_f1=settings.min_f1, min_roc_auc=settings.min_roc_auc),

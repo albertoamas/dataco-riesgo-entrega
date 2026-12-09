@@ -5,6 +5,7 @@ para que el servicio pueda re-entrenar el modelo con datos actualizados.
 """
 import io
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import pandas as pd
 from sklearn.compose import ColumnTransformer
@@ -40,14 +41,7 @@ FORMATO_FECHA_DATACO = "%m/%d/%Y %H:%M"
 COLUMNA_ID_DATACO = "Order Item Id"
 ID = "order_item_id"
 
-# Hiperparámetros del modelo:
-# - learning_rate: cuánto corrige cada árbol nuevo los errores de los anteriores (más bajo = más estable).
-# - max_iter: cantidad de árboles que se suman.
-# - max_leaf_nodes: hojas por árbol; controla cuántas combinaciones de variables puede aprender cada uno.
-# - max_depth: profundidad máxima del árbol (None = la limitan las hojas).
-# - l2_regularization: penaliza hojas con valores extremos para evitar el sobreajuste.
-# - early_stopping: se desactiva. Con más de 10.000 filas scikit-learn lo activa solo y cortaba el
-#   entrenamiento antes de tiempo: con el 60 % de los datos el ROC-AUC bajaba de 0,82 a 0,79.
+
 HIPERPARAMETROS_POR_DEFECTO = {
     "learning_rate": 0.1,
     "max_iter": 800,
@@ -146,6 +140,10 @@ def revisar_filas(df: pd.DataFrame) -> RevisionFilas:
             & (datos["quantity"] > 0) & (datos["quantity"] % 1 == 0)
             & (datos["product_price"] >= 0)
             & datos["discount_rate"].between(0, 1)
+            & datos["order_month"].between(1, 12)
+            & datos["order_day_of_week"].between(0, 6)
+            & datos["order_hour"].between(0, 23)
+            & (datos[["order_month", "order_day_of_week", "order_hour"]] % 1 == 0).all(axis=1)
         )),
     ]
     invalida = pd.Series(False, index=datos.index)
@@ -174,10 +172,11 @@ def datos_desde_predicciones(registros: list[dict]) -> pd.DataFrame:
     if not registros:
         return pd.DataFrame(columns=COLUMNAS + [OBJETIVO])
     df = pd.DataFrame(registros)
-    fecha = pd.to_datetime(df["order_date"])
-    df["order_month"] = fecha.dt.month
-    df["order_day_of_week"] = fecha.dt.day_of_week
-    df["order_hour"] = fecha.dt.hour
+    # Cada fecha se lee por separado, igual que en la ruta de predicción: puede haber fechas con y sin zona horaria
+    fechas = [datetime.fromisoformat(str(v)) for v in df["order_date"]]
+    df["order_month"] = [f.month for f in fechas]
+    df["order_day_of_week"] = [f.weekday() for f in fechas]
+    df["order_hour"] = [f.hour for f in fechas]
     df[OBJETIVO] = df["resultado_real"].astype(int)
     return df[COLUMNAS + [OBJETIVO]]
 

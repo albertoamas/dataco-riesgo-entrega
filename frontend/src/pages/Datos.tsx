@@ -143,7 +143,7 @@ export default function Datos({ alCambiarModelo }: { alCambiarModelo: () => void
               <span className="ayuda">
                 {modo === 'agregar'
                   ? 'Se guardan solo las filas nuevas; las duplicadas se cuentan y se descartan.'
-                  : 'Los archivos anteriores quedan inactivos y se entrena solo con este archivo.'}
+                  : 'Los archivos anteriores quedan inactivos. Se entrena con este archivo y con las predicciones que tienen resultado real.'}
               </span>
             </div>
 

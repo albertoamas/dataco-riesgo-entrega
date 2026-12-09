@@ -28,11 +28,14 @@ function Detalle({ datos }: { datos: PedidoEntrada }) {
 
 function ResultadoReal({ p, alGuardar }: { p: Prediccion; alGuardar: (p: Prediccion) => void }) {
   const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const cambiar = (valor: string) => {
     setGuardando(true)
+    setError(null)
     api
       .resultadoReal(p.id, valor === '' ? null : (Number(valor) as 0 | 1))
       .then(alGuardar)
+      .catch((e: ErrorApi) => setError(`No se pudo guardar: ${e.message}`))
       .finally(() => setGuardando(false))
   }
   return (
@@ -51,6 +54,11 @@ function ResultadoReal({ p, alGuardar }: { p: Prediccion; alGuardar: (p: Predicc
       {p.acierto !== null && (
         <span style={{ fontSize: 'var(--t-xs)', fontWeight: 600, color: p.acierto ? 'var(--tiempo)' : 'var(--tarde)' }}>
           {p.acierto ? 'Acertó' : 'Falló'}
+        </span>
+      )}
+      {error && (
+        <span role="alert" style={{ fontSize: 'var(--t-xs)', color: 'var(--tarde)' }}>
+          {error}
         </span>
       )}
     </div>

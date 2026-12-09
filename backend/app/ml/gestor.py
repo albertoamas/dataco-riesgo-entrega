@@ -96,7 +96,8 @@ class GestorModelo:
         - Nueva: se inserta en datos_entrenamiento.
         """
         with self._lock_carga:
-            if reemplazar:
+            # Un archivo sin filas válidas no reemplaza a los datos activos
+            if reemplazar and not revision.validas.empty:
                 db.execute(update(Dataset).where(Dataset.activo).values(activo=False))
                 db.flush()
 

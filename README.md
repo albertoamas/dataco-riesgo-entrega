@@ -59,6 +59,7 @@ Swagger UI: <http://localhost:8000/docs>
 La base empieza vacía. El primer modelo se entrena al cargar un CSV desde la página **Datos de entrenamiento**. Para generar los archivos de demostración (60 % / 200 filas / 30 % / 10 %):
 
 ```bash
+# desde la raíz del repositorio (no desde backend/)
 python scripts/generar_csv_demo.py     # escribe en data/demo/
 ```
 

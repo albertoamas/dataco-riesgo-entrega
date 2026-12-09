@@ -130,3 +130,12 @@ def test_modo_reemplazar(client, muestra):
     cuerpo = r.json()
     assert cuerpo["filas_cargadas"] == 3000 and cuerpo["filas_duplicadas"] == 0
     assert cuerpo["total_registros_activos"] == 3000
+
+
+def test_reemplazo_sin_filas_validas_no_toca_los_datos_activos(client, muestra):
+    antes = client.get("/api/salud").json()["registros"]
+    malas = muestra.iloc[:5].copy()
+    malas["Order Item Quantity"] = 0
+    cuerpo = subir(client, malas, "todas_invalidas.csv", modo="reemplazar", reentrenar="false").json()
+    assert (cuerpo["filas_cargadas"], cuerpo["filas_invalidas"]) == (0, 5)
+    assert client.get("/api/salud").json()["registros"] == antes
